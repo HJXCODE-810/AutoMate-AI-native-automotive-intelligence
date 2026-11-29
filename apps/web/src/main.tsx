@@ -2,6 +2,8 @@ import { StrictMode, useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { healthResponseSchema, vehicleDetailResponseSchema, vehicleListResponseSchema, type CapabilityResult, type VehicleDetail, type VehicleSummary } from "@automate/domain";
 import "./styles.css";
+import { AutomaticAnalysis, type LifecycleAnalysisResponseView } from "./AutomaticAnalysis.tsx";
+import { visibleCapabilities } from "./capability-view.ts";
 
 const powertrainNames = { petrol_ice: "Petrol", battery_electric: "Electric", diesel_ice: "Diesel" };
 const names: Record<string, string> = {
@@ -38,7 +40,6 @@ async function fetchJson(path: string, signal: AbortSignal): Promise<unknown> {
   return response.json();
 }
 
-type SimulationState = { id: string; vehicleProfileId: string; scenarioId: string; seed: number; tick: number; tickDurationMs: number; values: Record<string, number | string | boolean>; events: string[]; indicators: { id: string; severity: string; status: string; ruleId: string; explanation: string }[]; savedReport: boolean; notice: string; durability: "in_memory" | "postgresql" };
 async function postJson(path: string, body: unknown): Promise<unknown> {
   const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const result = await response.json();
@@ -68,13 +69,20 @@ function App() {
   const [health, setHealth] = useState<"checking" | "connected" | "offline">("checking");
   const [retry, setRetry] = useState(0);
   const [query, setQuery] = useState("");
-  const [availability, setAvailability] = useState("all");
+  const [availability, setAvailability] = useState<"supported" | "unavailable">("supported");
   const [subsystem, setSubsystem] = useState("all");
-  const [scenarioId, setScenarioId] = useState("");
-  const [seed, setSeed] = useState("42");
-  const [simulation, setSimulation] = useState<SimulationState | null>(null);
-  const [simulationError, setSimulationError] = useState("");
-  const [simulationBusy, setSimulationBusy] = useState(false);
+  const [analysis, setAnalysis] = useState<LifecycleAnalysisResponseView | null>(null);
+  const [analysisState, setAnalysisState] = useState<"idle" | "running" | "complete" | "error">("idle");
+  const [analysisError, setAnalysisError] = useState("");
+  const [horizonDays, setHorizonDays] = useState(365);
+  const [annualDistanceKm, setAnnualDistanceKm] = useState(12_000);
+  const [daysSinceOilChange, setDaysSinceOilChange] = useState(0);
+  const [kmSinceOilChange, setKmSinceOilChange] = useState(0);
+  const [tireTreadMm, setTireTreadMm] = useState(7);
+  const [brakePadRemainingPercent, setBrakePadRemainingPercent] = useState(100);
+  const [evBatteryHealthPercent, setEvBatteryHealthPercent] = useState(100);
+  const [dieselDpfLoadPercent, setDieselDpfLoadPercent] = useState(0);
+  const analysisBusy = analysisState === "running";
 
   useEffect(() => {
     const controller = new AbortController();
@@ -110,36 +118,32 @@ function App() {
 
   const selected = vehicles.find((vehicle) => vehicle.id === selectedId);
   const currentDetail = detail?.vehicle.id === selectedId ? detail : null;
-  useEffect(() => {
-    if (currentDetail && !currentDetail.scenarios.some((scenario) => scenario.id === scenarioId)) setScenarioId(currentDetail.scenarios[0]?.id ?? "");
-  }, [currentDetail, scenarioId]);
-  const filtered = useMemo(() => currentDetail?.capabilities.filter((entry) => {
+  const filtered = useMemo(() => visibleCapabilities(currentDetail?.capabilities ?? [], availability).filter((entry) => {
     const search = `${entry.signalId} ${names[entry.signalId] ?? ""}`.toLowerCase();
     return search.includes(query.trim().toLowerCase())
-      && (availability === "all" || (availability === "unavailable" ? entry.availability !== "supported" : entry.availability === "supported"))
       && (subsystem === "all" || entry.definition.subsystemId === subsystem);
   }) ?? [], [currentDetail, query, availability, subsystem]);
-
-  function selectVehicle(id: string) { setSelectedId(id); setQuery(""); setAvailability("all"); setSubsystem("all"); setSimulation(null); setSimulationError(""); }
-  async function startSimulation() {
-    setSimulationBusy(true); setSimulationError("");
-    try { setSimulation(await postJson("/api/sessions", { vehicleProfileId: selectedId, scenarioId, seed: Number(seed) }) as SimulationState); }
-    catch (failure) { setSimulationError(failure instanceof Error ? failure.message : "Unable to start simulation."); }
-    finally { setSimulationBusy(false); }
-  }
-  async function advanceSession(ticks: number) {
-    if (!simulation) return;
-    setSimulationBusy(true); setSimulationError("");
-    try { setSimulation(await postJson(`/api/sessions/${encodeURIComponent(simulation.id)}/advance`, { ticks }) as SimulationState); }
-    catch (failure) { setSimulationError(failure instanceof Error ? failure.message : "Unable to advance simulation."); }
-    finally { setSimulationBusy(false); }
-  }
-  async function saveReport() {
-    if (!simulation) return;
-    setSimulationBusy(true); setSimulationError("");
-    try { setSimulation(await postJson(`/api/sessions/${encodeURIComponent(simulation.id)}/report`, {}) as SimulationState); }
-    catch (failure) { setSimulationError(failure instanceof Error ? failure.message : "Unable to save report."); }
-    finally { setSimulationBusy(false); }
+  function resetAnalysis() { setAnalysis(null); setAnalysisError(""); setAnalysisState("idle"); }
+  function selectVehicle(id: string) { setSelectedId(id); setQuery(""); setAvailability("supported"); setSubsystem("all"); resetAnalysis(); }
+  async function startAutomaticAnalysis() {
+    setAnalysisState("running"); setAnalysisError(""); setAnalysis(null);
+    try {
+      const result = await postJson("/api/lifecycle-analyses", {
+        vehicleProfileId: selectedId,
+        horizonDays,
+        annualDistanceKm,
+        tireTreadMm,
+        brakePadRemainingPercent,
+        ...(selected?.powertrain === "battery_electric"
+          ? { evBatteryHealthPercent }
+          : { daysSinceOilChange, kmSinceOilChange }),
+        ...(selected?.powertrain === "diesel_ice" ? { dieselDpfLoadPercent } : {}),
+      }) as LifecycleAnalysisResponseView;
+      setAnalysis(result); setAnalysisState("complete");
+    } catch (failure) {
+      setAnalysisError(failure instanceof Error ? failure.message : "Automatic analysis could not be completed.");
+      setAnalysisState("error");
+    }
   }
 
   return <div className="app-shell">
@@ -152,7 +156,7 @@ function App() {
     <main id="top">
       <section className="intro">
         <div><p className="eyebrow"><span className="accent-line" />AUTOMOTIVE INTELLIGENCE LAB</p><h1>Every vehicle.<br /><span>One shared language.</span></h1><p className="intro-copy">Explore the systems that make a vehicle work. Start with a fictional profile and discover the signals behind its dashboard.</p><a className="primary-link" href="#capabilities">Explore the signal registry</a></div>
-        <div className="intro-aside"><span className="outline-word">LAB / 01</span><p>Built to understand.<br />Designed to investigate.</p><span className="stage-label">FOUNDATION · VEHICLE CAPABILITIES</span></div>
+        <div className="intro-aside"><span className="outline-word">LAB / 01</span><p>Built to understand.<br />Designed to investigate.</p><span className="stage-label">FOUNDATION · SIMULATION + REPORTS</span></div>
       </section>
 
       <aside className="simulation-banner"><span className="banner-label">SIMULATED</span><p>Educational vehicle profiles. <strong>Not a real vehicle diagnostic.</strong> All profile capabilities and numeric bounds are fictional.</p></aside>
@@ -161,7 +165,7 @@ function App() {
         <div className="section-heading"><div><p className="eyebrow">YOUR STARTING POINT</p><h2 id="garage-heading">Choose your vehicle</h2></div><p>Three powertrains. One capability registry.</p></div>
         {loading && <p className="loading" role="status">Loading the vehicle catalog…</p>}
         {error && <div className="error-panel" role="alert"><strong>We couldn’t reach the catalog.</strong><p>{error}</p><button type="button" onClick={() => setRetry((value) => value + 1)}>Retry connection</button></div>}
-        {!loading && !error && <div className="vehicle-grid">{vehicles.map((vehicle, index) => <button type="button" className={`vehicle-card ${selectedId === vehicle.id ? "selected" : ""}`} key={vehicle.id} aria-pressed={selectedId === vehicle.id} onClick={() => selectVehicle(vehicle.id)}>
+        {!loading && !error && <div className="vehicle-grid">{vehicles.map((vehicle, index) => <button type="button" className={`vehicle-card ${selectedId === vehicle.id ? "selected" : ""}`} key={vehicle.id} aria-pressed={selectedId === vehicle.id} onClick={() => selectVehicle(vehicle.id)} disabled={analysisBusy}>
           <div className="card-top"><span className="card-index">PROFILE / 0{index + 1}</span><span className="powertrain">{powertrainNames[vehicle.powertrain]}</span></div>
           <VehicleDrawing powertrain={vehicle.powertrain} />
           <div className="card-bottom"><div><h3>{vehicle.displayName}</h3><p>{vehicle.segment.replaceAll("_", " ")} · Fictional</p></div><span className="selected-mark" aria-hidden="true">{selectedId === vehicle.id ? "✓" : "+"}</span></div>
@@ -173,24 +177,38 @@ function App() {
         <div className="profile-identity"><p className="eyebrow">SELECTED PROFILE</p><h2>{selected.displayName}</h2><p>{powertrainNames[selected.powertrain]} architecture · Catalog {currentDetail?.catalogVersion ?? "…"}</p><span className="profile-code">{selected.id}</span></div>
         <div className="profile-count"><strong>{selected.supportedCount.toString().padStart(2, "0")}</strong><span>Configured signals</span><small>Defined for this simulation profile</small></div>
         <div className="profile-count"><strong>{selected.unsupportedCount.toString().padStart(2, "0")}</strong><span>Unavailable signals</span><small>No values will be invented</small></div>
-        <div className="next-stage"><span className="stage-label">NEXT MILESTONE</span><h3>Bring the signals to life.</h3><p>The sensor engine comes next. Readings stay empty until simulation is implemented.</p></div>
+        <div className="next-stage"><span className="stage-label">AUTOMATIC ANALYSIS</span><h3>Every applicable situation.</h3><p>AutoMate runs the selected profile’s full scenario set and gathers its trend and warning evidence.</p></div>
       </section>}
 
-      {selected && !error && <section className="simulator" aria-labelledby="simulator-heading">
-        <div className="section-heading"><div><p className="eyebrow">NEXT MILESTONE · DETERMINISTIC SESSION</p><h2 id="simulator-heading">Run a virtual drive</h2></div><p>Seeded telemetry · rule based warnings</p></div>
-        <div className="simulator-controls">
-          <div><label htmlFor="scenario-choice">Scenario</label><select id="scenario-choice" value={scenarioId} onChange={(event) => { setScenarioId(event.target.value); setSimulation(null); }} disabled={simulationBusy || !currentDetail}>{currentDetail?.scenarios.map((scenario) => <option key={scenario.id} value={scenario.id}>{scenario.id.replace(/-v1$/, "").replaceAll("-", " ")}</option>)}</select></div>
-          <div><label htmlFor="simulation-seed">Replay seed</label><input id="simulation-seed" type="number" min="0" max="2147483647" value={seed} onChange={(event) => setSeed(event.target.value)} disabled={simulationBusy || Boolean(simulation)} /></div>
-          {!simulation && <button type="button" onClick={startSimulation} disabled={simulationBusy || !scenarioId}>{simulationBusy ? "Starting…" : "Start simulation"}</button>}
-          {simulation && <div className="session-actions"><button type="button" onClick={() => advanceSession(1)} disabled={simulationBusy}>Advance 1 tick</button><button type="button" onClick={() => advanceSession(5)} disabled={simulationBusy}>Advance 5</button><button type="button" onClick={saveReport} disabled={simulationBusy || simulation.savedReport}>{simulation.savedReport ? "Report saved" : "Save report"}</button><button className="quiet-button" type="button" onClick={() => { setSimulation(null); setSimulationError(""); }}>New session</button></div>}
-        </div>
-        {simulationError && <p className="sim-error" role="alert">{simulationError}</p>}
-        {simulation && <div className="cluster" aria-live="polite">
-          <div className="cluster-head"><div><span className="banner-label">SIMULATED SESSION</span><strong>{selected.displayName}</strong></div><span>Tick {simulation.tick} · Seed {simulation.seed}</span></div>
-          <div className="cluster-readings">{["vehicle.speed", "engine.rpm", "ev.battery_state_of_charge", "electrical.system_voltage", "engine.coolant_temperature"].filter((id) => id in simulation.values).map((id) => <div className="reading-card" key={id}><span>{names[id]}</span><strong>{simulation.values[id]}<small>{currentDetail?.capabilities.find((entry) => entry.signalId === id)?.definition.unit === "degC" ? "°C" : currentDetail?.capabilities.find((entry) => entry.signalId === id)?.definition.unit}</small></strong></div>)}</div>
-          <div className="cluster-lower"><div><h3>Instrument indicators</h3><div className="indicator-list">{simulation.indicators.map((indicator) => <div className={`indicator ${indicator.status}`} key={indicator.ruleId}><span>{indicator.id.replaceAll(".", " ")}</span><strong>{indicator.status === "active" ? "SIMULATED WARNING" : "CLEAR"}</strong><small>{indicator.explanation}</small></div>)}</div></div><div><h3>Event timeline</h3>{simulation.events.length ? simulation.events.map((event) => <p className="event-row" key={event}>{event.replaceAll("_", " ")} · Emitted in this scenario</p>) : <p className="muted-copy">No fault events emitted yet.</p>}<p className="sim-notice">{simulation.notice} Storage: {simulation.durability === "postgresql" ? "PostgreSQL; sessions and reports survive API restarts." : "in memory; sessions and reports clear when the API restarts."}</p></div></div>
-        </div>}
-      </section>}
+      {selected && !error && <AutomaticAnalysis
+        vehicleName={selected.displayName}
+        powertrain={selected.powertrain}
+        state={analysisState}
+        result={analysis}
+        error={analysisError}
+        horizonDays={horizonDays}
+        annualDistanceKm={annualDistanceKm}
+        daysSinceOilChange={daysSinceOilChange}
+        kmSinceOilChange={kmSinceOilChange}
+        tireTreadMm={tireTreadMm}
+        brakePadRemainingPercent={brakePadRemainingPercent}
+        evBatteryHealthPercent={evBatteryHealthPercent}
+        dieselDpfLoadPercent={dieselDpfLoadPercent}
+        onRun={startAutomaticAnalysis}
+        onHorizonDaysChange={setHorizonDays}
+        onAnnualDistanceKmChange={setAnnualDistanceKm}
+        onInitialConditionChange={(field, value) => {
+          const setters: Record<string, (next: number) => void> = {
+            daysSinceOilChange: setDaysSinceOilChange,
+            kmSinceOilChange: setKmSinceOilChange,
+            tireTreadMm: setTireTreadMm,
+            brakePadRemainingPercent: setBrakePadRemainingPercent,
+            evBatteryHealthPercent: setEvBatteryHealthPercent,
+            dieselDpfLoadPercent: setDieselDpfLoadPercent,
+          };
+          setters[field]?.(value);
+        }}
+      />}
 
       <section id="capabilities" className="capability-section" aria-labelledby="signals-heading">
         <div className="section-heading"><div><p className="eyebrow">UNDER THE HOOD</p><h2 id="signals-heading">Signal registry</h2></div><p>Capability definitions, with their limits in view.</p></div>
@@ -200,17 +218,17 @@ function App() {
           <div className="registry-toolbar">
             <div className="search-field"><label htmlFor="signal-search">Find a signal</label><input id="signal-search" type="search" placeholder="Search by name or signal ID" value={query} onChange={(event) => setQuery(event.target.value)} /></div>
             <div className="filter-field"><label htmlFor="subsystem">System</label><select id="subsystem" value={subsystem} onChange={(event) => setSubsystem(event.target.value)}><option value="all">All systems</option>{currentDetail.subsystems.map((system) => <option key={system.id} value={system.id}>{system.name}</option>)}</select></div>
-            <div className="availability-filter" role="group" aria-label="Signal availability">{[["all", "All signals"], ["supported", "Configured"], ["unavailable", "Unavailable"]].map(([value, label]) => <button type="button" key={value} aria-pressed={availability === value} onClick={() => setAvailability(value!)}>{label}</button>)}</div>
+            <div className="availability-filter" role="group" aria-label="Signal availability">{[["supported", "Configured for this vehicle"], ["unavailable", "Show unavailable"]].map(([value, label]) => <button type="button" key={value} aria-pressed={availability === value} onClick={() => setAvailability(value as "supported" | "unavailable")}>{label}</button>)}</div>
           </div>
           <p className="results-count" role="status">{filtered.length} of {currentDetail.capabilities.length} signals · {selected?.displayName}</p>
-          <div className="table-scroll" tabIndex={0} role="region" aria-label="Vehicle capability table"><table><thead><tr><th scope="col">Signal</th><th scope="col">Type</th><th scope="col">Unit</th><th scope="col">Capability</th><th scope="col">Reading</th></tr></thead><tbody>{filtered.map((capability) => <SignalRow key={capability.signalId} capability={capability} value={simulation?.values[capability.signalId]} sessionActive={Boolean(simulation)} />)}</tbody></table></div>
-          {filtered.length === 0 && <div className="empty-state"><h3>No signals match these filters.</h3><p>Try a different signal name or system.</p><button type="button" onClick={() => { setQuery(""); setSubsystem("all"); setAvailability("all"); }}>Clear filters</button></div>}
-          <details className="catalog-notes"><summary>About these definitions and scenarios</summary><p>{currentDetail.rangeNotice}</p><p>“Configured” means the profile includes the signal. It does not mean a sensor was measured, or that a production vehicle exposes it.</p><p>Available scenario definitions: {currentDetail.scenarios.map((scenario) => scenario.id.replace(/-v1$/, "").replaceAll("-", " ")).join(", ")}. Session outputs and reports are synthetic. Storage is PostgreSQL when DATABASE_URL is configured; otherwise it is temporary process memory.</p></details>
+          <div className="table-scroll" tabIndex={0} role="region" aria-label="Vehicle capability table"><table><thead><tr><th scope="col">Signal</th><th scope="col">Type</th><th scope="col">Unit</th><th scope="col">Capability</th><th scope="col">Reading</th></tr></thead><tbody>{filtered.map((capability) => <SignalRow key={capability.signalId} capability={capability} value={undefined} sessionActive={false} />)}</tbody></table></div>
+          {filtered.length === 0 && <div className="empty-state"><h3>No signals match these filters.</h3><p>Try a different signal name or system.</p><button type="button" onClick={() => { setQuery(""); setSubsystem("all"); setAvailability("supported"); }}>Clear filters</button></div>}
+          <details className="catalog-notes"><summary>About these definitions and scenarios</summary><p>{currentDetail.rangeNotice}</p><p>“Configured” means the profile includes the signal. It does not mean a sensor was measured, or that a production vehicle exposes it.</p><p>Available scenario definitions: {currentDetail.scenarios.map((scenario) => scenario.id.replace(/-v1$/, "").replaceAll("-", " ")).join(", ")}. The automatic analysis runs every applicable scenario for the selected profile. Its outputs are synthetic.</p></details>
         </>}
         {!selected && !loading && !error && <p>No fictional vehicle profiles are available.</p>}
       </section>
 
-      <section id="pipeline" className="pipeline"><div><p className="eyebrow">A FOUNDATION THAT CONNECTS</p><h2>One profile. A consistent story.</h2><p>Capabilities decide what belongs. Scenarios will define what happens. Evidence will explain why.</p></div><ol><li><span>01</span><div><strong>Vehicle profile</strong><small>Fictional identity and powertrain</small></div></li><li><span>02</span><div><strong>Capability registry</strong><small>Explicit signal availability</small></div></li><li className="future"><span>03</span><div><strong>Deterministic simulation</strong><small>Next: reproducible readings and events</small></div></li></ol></section>
+      <section id="pipeline" className="pipeline"><div><p className="eyebrow">AUTOMATED ANALYSIS</p><h2>One profile. Every applicable situation.</h2><p>The API enumerates the selected profile’s catalog scenarios, runs them in bounded batches, retains each tick, then presents trends, warning transitions, and event timing together.</p></div><ol><li><span>01</span><div><strong>Vehicle profile</strong><small>Fictional identity and powertrain</small></div></li><li><span>02</span><div><strong>Capability registry</strong><small>Only applicable scenarios and signals</small></div></li><li><span>03</span><div><strong>Automatic batches</strong><small>Complete traces, warnings, and event timing</small></div></li><li className="future"><span>04</span><div><strong>Evidence summary</strong><small>Trend plots and synthetic result report</small></div></li></ol></section>
     </main>
     <footer><a className="footer-brand" href="#top">AutoMate OS</a><p>One Intelligent Platform. Every Vehicle.</p><span>FICTIONAL PROFILES · SYNTHETIC DATA</span></footer>
   </div>;

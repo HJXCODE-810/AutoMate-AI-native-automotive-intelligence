@@ -69,3 +69,64 @@ Added a `SessionRepository` boundary with an in-memory implementation and a Post
 | Live PostgreSQL integration | Not run: Docker/Compose and `psql` are unavailable in this environment. Migration execution, restart durability, and direct SQL assertions remain pending. |
 
 The API defaults to process memory until a local PostgreSQL service is configured and `DATABASE_URL` is set. No real vehicle data or thresholds are asserted, and no hosted database was provisioned.
+
+## Day 4 optional Gemini investigation
+
+Date: 2026-11-28 (Asia/Kolkata).
+
+Model selection update: the user supplied a successful direct `gemini-3.5-flash-lite` response (`HTTP 200`, `status: completed`, 2.2 seconds, text `Connection successful`). Based on that evidence, the provider default, local `GEMINI_MODEL`, example configuration, test fixtures, and documentation now select this model. This user-run smoke request verifies a simple prompt; a complete saved-report investigation remains unverified. The Review Agent approved the revised model expectations before execution. The targeted investigator suite passed all 6 cases; typecheck and whitespace checks passed. No live API call was made by the agent during this update.
+
+Added an optional API-side Gemini investigator and an explicit browser action for saved simulation reports. The investigator sends the latest saved synthetic snapshot to Google's Gemini Interactions API with `store: false`, `x-goog-api-key`, and the documented `Api-Revision: 2026-05-20` header; it extracts final model text and labels the result AI-generated and non-authoritative. It does not alter telemetry, deterministic indicators, session state, or PostgreSQL report history. Without `GEMINI_API_KEY`, the endpoint returns a clear unavailable response and the simulation/report flow still runs. Configuration is through the ignored local `.env`; no credential is committed or bundled into the browser.
+
+| Check | Observed result |
+|---|---|
+| Review Agent test design review | Approved API-AI-01 through API-AI-05 before test execution; static review only, no test execution by reviewer. |
+| `npm.cmd test` | Passed: 76 tests across 4 files, including 5 new mocked Gemini/provider-route cases. No external Gemini request was made. |
+| `npm.cmd run typecheck` | Passed. |
+| `npm.cmd run build` | Passed: typecheck, Vite web build, and portable API bundle. |
+| Live Gemini request | Not attempted. The key previously shared in chat must be revoked/rotated before a new key is configured locally. Free-tier access, quotas, and live model response remain unverified. |
+
+The investigator only analyzes saved synthetic reports and is not a real vehicle diagnostic. AI text is ephemeral; only the deterministic snapshot and report are persisted.
+
+After the initial Day 4 run, troubleshooting showed that the public 502 intentionally hides Gemini errors and the server had no safe diagnostic log. API-AI-06 was added and reviewed before rerun. The provider now logs only the upstream HTTP status (or a fixed timeout/response category); it does not log the key or upstream body. Final `npm.cmd test` passed 77 tests across 4 files; final `npm.cmd run build` and `git diff --check` passed. The live Gemini API was not called because the key shared in chat must be rotated first.
+
+## Automatic catalog-scenario batch flow
+
+Date: 2026-11-29 (Asia/Kolkata).
+
+Replaced the visible per-situation picker/manual drive workflow with a single automatic analysis action. The API enumerates every scenario currently registered for the chosen fictional profile, groups the runs in batches of at most three, and returns complete per-tick traces. The UI presents summary counts, trend plots, warning onset, event timing, and a synthetic-data notice. “Every applicable situation” is limited to the profile’s current catalog; it does not mean exhaustive real-world vehicle coverage. The synchronous TypeScript batch flow remains separate from the Python long-horizon wear prototype and does not invoke AI automatically.
+
+| Check | Observed result |
+|---|---|
+| Review Agent test design review | Approved BATCH-01..05 and WEB-BATCH-01..05 on 2026-11-29 before execution; static review only. |
+| `npm.cmd test` | Passed: 89 tests across 7 files. The first full run exposed one stale exact-copy assertion after clarifying UI scope; copy was aligned with the approved expectation while retaining the profile coverage disclaimer, then the full suite passed. |
+| `npm.cmd run typecheck` | Passed. |
+| `npm.cmd run build` | Passed: typecheck, Vite web build, and API bundle. |
+| `git diff --check` | Passed; Git emitted only line-ending conversion warnings. |
+| Python lifecycle suite in this environment | Not rerun: the Windows Python launcher reports no installed Python. The previously recorded Python 3.12.4 run remains historical evidence, not a result from this verification pass. |
+| Manual browser case WEB-BATCH-05 | Not exercised in this pass; no browser-run result is claimed. |
+
+The batch endpoint executes registered short TypeScript scenarios synchronously. Bounded groups currently describe orchestration and returned grouping metadata; they are not queued background jobs or the months/years lifecycle simulation.
+
+## Initial Python lifecycle simulation prototype
+
+Date: 2026-11-29 (Asia/Kolkata).
+
+The first engine increment was a standalone pure Python lifecycle engine for the fictional `compact-petrol-v1` profile. It simulated up to ten years from bounded usage assumptions and returned fixed 30-day trend points, fuel totals/rates, synthetic tire and brake condition, and the first oil-service due event. Its oil policy, baseline fuel rate, wear coefficients, and demo condition thresholds were invented values. This section records that initial state; the later integration is recorded below. It is not real-vehicle maintenance or diagnostic guidance.
+
+| Check | Observed result |
+|---|---|
+| Review Agent design review | Approved LIFE-01 through LIFE-11 on 2026-11-29 before execution. Review was static and ran no tests. |
+| Python command | `python -m unittest discover -s tests -v` from `apps/sim-worker`, using Python 3.12.4. |
+| Python unit suite | Passed: 15 tests in 0.055 seconds. |
+| Live data/provider use | None. The tests use only synthetic inputs and make no network or AI calls. |
+
+## Integrated lifecycle analysis route
+
+Date: 2026-11-29 (Asia/Kolkata).
+
+The main dashboard now submits lifecycle inputs to `POST /lifecycle-analyses`. The Node-only adapter starts the Python JSON-lines worker with bounded runtime/output, and the API validates profile identity, five-case completeness, trend cadence, numeric bounds, component applicability, and evidence references. The worker supports the three fictional profiles and compares five fixed synthetic use patterns. The UI renders their long-horizon trends and modeled events. When configured, Gemini receives a bounded summary of validated output; without Gemini, or when Gemini fails, the deterministic result still completes. Lifecycle results and AI text are not persisted. PostgreSQL remains limited to legacy sessions and saved reports.
+
+The current automatic-analysis test files are `apps/sim-worker/tests/test_automatic_analysis.py`, `apps/api/src/lifecycle-analysis.test.ts`, `apps/api/src/python-lifecycle-runner.test.ts`, and `apps/web/src/AutomaticAnalysis.test.tsx`. Their review approval and execution results are not recorded in this evidence log yet; see [the test plan](../docs/testing/FOUNDATION_TEST_PLAN.md). No test or build result is claimed here for this integration update.
+
+The model version is `synthetic-lifecycle-v0.2`. Profile-specific wear/energy behavior, thresholds, and all five use patterns remain fictional assumptions, not OEM facts or real vehicle predictions. The worker and Gemini provider do not access real vehicle data, and no external AI request is required for deterministic results.

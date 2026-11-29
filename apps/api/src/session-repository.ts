@@ -43,5 +43,5 @@ export class InMemorySessionRepository implements SessionRepository {
     await this.updateSession(session, snapshot);
     this.reports.set(reportId, { reportId, sessionId: session.id, snapshot: structuredClone(snapshot) });
   }
-  async listReports() { return structuredClone([...this.reports.values()]); }
+  async listReports() { return structuredClone([...this.reports.values()].reverse()); }
 }

@@ -4,20 +4,24 @@
 
 ## Current status
 
-The Day 2 local foundation and first simulation slice are implemented: three fictional profiles, 30 signal definitions, seeded telemetry, scenario-driven EPS/ABS/voltage events, deterministic warning rules, and an instrument cluster. Day 3 adds a PostgreSQL repository for sessions, telemetry snapshots, events, indicator states, and saved reports. In-memory storage remains the default when `DATABASE_URL` is unset. Broader diagnostics and AI investigations remain future work.
+The main UI runs a long-horizon lifecycle analysis for one of three fictional profiles. The API starts a bounded Python worker, validates its response, and returns five synthetic use-case traces with component trends and modeled events. When a server-side Gemini key is configured, Gemini also receives a bounded summary of that synthetic evidence; the deterministic simulation remains authoritative. Lifecycle results and AI text are returned to the UI but are not persisted.
+
+The repository also retains the short TypeScript scenario simulator and its automatic catalog-scenario batch endpoint, plus PostgreSQL persistence and an optional Gemini explanation for explicitly saved legacy reports. In-memory storage remains the default when `DATABASE_URL` is unset. Both analysis paths are educational and use fictional assumptions only.
 
 The project is educational and simulation-only. It does not connect to or control real vehicles. Manufacturer research is non-executable and separate from the fictional catalog.
 
+The separate generation knowledge registry groups signals into broad architecture archetypes. Its source references and applicability labels are reference-only; they do not establish a specific manufacturer's model-year fitment and cannot drive simulation values or warnings.
+
 ## Run locally
 
-Use Node.js 22.12 or newer; Node.js 24 is the CI target. Install from the repository root:
+Use Node.js 22.12 or newer; Node.js 24 is the CI target. Python 3.12 or newer is required for the lifecycle analysis route. Install Node dependencies from the repository root:
 
 ```sh
 npm ci
 npm run dev
 ```
 
-On Windows PowerShell, use `npm.cmd` in place of `npm` if execution policy blocks `npm.ps1`. No API key or API credit is required. The API still runs without PostgreSQL using clearly labeled in-memory storage.
+On Windows PowerShell, use `npm.cmd` in place of `npm` if execution policy blocks `npm.ps1`. The API and deterministic simulation do not require an AI key. The lifecycle route still returns deterministic results without Gemini; its AI summary is marked unavailable. Install Python 3.12+ and ensure `python` (or Windows `py -3`) can start the worker. Set `AUTOMATE_PYTHON` in `.env` only if you need to select a specific Python executable.
 
 - Web: http://127.0.0.1:5173
 - API health: http://127.0.0.1:3001/health
@@ -38,6 +42,8 @@ npm.cmd run dev
 
 The API starts only after the configured database is reachable and migration succeeds. For a native PostgreSQL installation, ensure `.env` contains its `DATABASE_URL`, then run only `npm.cmd run dev`; `npm.cmd run db:up` is for Docker Compose. To stop a Compose database without deleting its data, run `npm.cmd run db:down`.
 
+To enable Gemini, put a **new, unexposed** Google AI Studio key in the ignored root `.env` as `GEMINI_API_KEY=...`; optionally set `GEMINI_MODEL` (defaults to `gemini-3.5-flash-lite`) and restart the API. Never put the key in React/Vite settings, source files, screenshots, or Git. For lifecycle runs, the API sends a bounded summary of the validated synthetic output; for the legacy investigator route, it sends only the explicitly saved synthetic report snapshot. Both requests use Google's official Gemini Interactions endpoint, `Api-Revision: 2026-05-20`, and `store: false`. Gemini output is optional, non-authoritative, and never changes simulation state. On provider failure, the API returns deterministic lifecycle results with a generic AI status, or a generic error for the legacy investigation route; server logs contain only safe error categories or HTTP status.
+
 ## Development commands
 
 | Command | Purpose |
@@ -49,6 +55,7 @@ The API starts only after the configured database is reachable and migration suc
 | `npm test` | Run the reviewed Vitest cases |
 | `npm run build` | Typecheck, build web assets, and bundle the portable API |
 | `npm run preview` | Serve the web build at port 4173; requires the API running separately |
+| `python -m unittest discover -s tests -v` from `apps/sim-worker` | Run the Python lifecycle-engine tests |
 
 Tests must receive Review Agent review before execution. See [test cases, review findings, and results](docs/testing/FOUNDATION_TEST_PLAN.md).
 
@@ -60,6 +67,7 @@ apps/api/                Web-standard API and local Node adapter
 packages/domain/         Zod schemas and inferred domain/API types
 packages/catalog/        Fictional data, validation, and registry
 packages/simulation/     Seeded telemetry, scenario execution, warnings
+apps/sim-worker/         Python lifecycle engine and JSON-lines worker called by the API
 docs/                    Design, ADRs, research, and test plan
 evidence/                Actual implementation and validation record
 ```
@@ -68,18 +76,21 @@ evidence/                Actual implementation and validation record
 flowchart LR
   Seed[Versioned fictional catalog] --> Validation[Schema and reference validation]
   Validation --> Registry[Capability registry]
-  Registry --> API[Catalog and session API]
+  Registry --> API[Catalog, lifecycle, and session API]
   Simulator[Seeded simulation and warning rules] --> API
   Registry --> API
-  API --> UI[Vehicle selector, cluster, and signal table]
+  API -->|JSON-lines worker contract| Worker[Python lifecycle worker]
+  Worker --> API
+  API -. optional bounded summary .-> Gemini[Gemini investigator]
+  API --> UI[Vehicle selector, lifecycle trends, and capability table]
   Manuals[Manufacturer observations] --> Research[Non-executable research]
 ```
 
 ## Delivery boundary
 
-The build creates `apps/web/dist/` and `apps/api/dist/index.js`. These are local build outputs, not a complete Sites deployment. The API has a portable fetch handler, but static asset routing, hosting configuration, runtime secrets, access controls, and durable storage must be integrated before publication. No Site has been created or deployed by this change.
+The build creates `apps/web/dist/` and `apps/api/dist/index.js`. These are local build outputs, not a complete Sites deployment. The API has a portable fetch handler, but static asset routing, hosting configuration, runtime secrets, access controls, and durable lifecycle storage must be integrated before publication. This repository does not include a deployed hosting configuration.
 
-When OpenAI investigation is added, its key belongs in server runtime secrets; local key files must stay untracked. All `validRange`, `nominalRange`, sampling periods, and warning thresholds in the starter catalog are fictional assumptions. Profile support does not imply real-car sensor availability or diagnostic access.
+All `validRange`, `nominalRange`, sampling periods, lifecycle coefficients, and warning thresholds are fictional assumptions. Profile support does not imply real-car sensor availability or diagnostic access. See [ADR-005](docs/decisions/ADR-005-optional-gemini-investigator.md) and [ADR-006](docs/decisions/ADR-006-python-lifecycle-simulation.md) for the provider and lifecycle boundaries.
 
 PostgreSQL stores mutable simulation history only. The fictional vehicle catalog and thresholds remain version-controlled JSON; session rows record the catalog version used. Database schema changes belong in ordered SQL files under `apps/api/db/migrations/`.
 
@@ -90,8 +101,11 @@ PostgreSQL stores mutable simulation history only. The fictional vehicle catalog
 - [ADR-002: local runtime and portable API](docs/decisions/ADR-002-local-foundation-runtime.md)
 - [ADR-003: deterministic simulation and in-memory reports](docs/decisions/ADR-003-simulation-slice.md)
 - [Low-level design and architecture diagrams](docs/LOW_LEVEL_DESIGN.md)
+- [Production readiness and lifecycle simulation plan](docs/PRODUCTION_READINESS_PLAN.md)
+- [ADR-006: Python lifecycle simulation engine](docs/decisions/ADR-006-python-lifecycle-simulation.md)
 - [ADR-004: PostgreSQL session persistence](docs/decisions/ADR-004-postgresql-persistence.md)
 - [Synthetic catalog seed](packages/catalog/data/catalog-seed.json)
+- [Reference-only generation knowledge](packages/catalog/data/generation-knowledge.json)
 - [Manufacturer manual research and coverage gaps](docs/research/MANUFACTURER_MANUAL_REVIEW.md)
 - [Structured manual observations](packages/catalog/data/manual-observations.json)
 - [Foundation test plan and review](docs/testing/FOUNDATION_TEST_PLAN.md)
