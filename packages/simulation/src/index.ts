@@ -8,6 +8,27 @@ export type SimulationSnapshot = {
   source: "synthetic"; notice: string;
 };
 
+export type AnalysisTracePoint = {
+  tick: number;
+  values: Record<string, TelemetryValue>;
+  activeIndicatorIds: string[];
+  eventsAtTick: string[];
+};
+export type ScenarioAnalysisResult = { scenarioId: string; durationTicks: number; trendSignalIds: string[]; points: AnalysisTracePoint[] };
+export type AutomaticAnalysisBatch = {
+  vehicleProfileId: string;
+  seed: number;
+  source: "synthetic";
+  status: "complete";
+  batchSize: number;
+  batchCount: number;
+  batches: { batchNumber: number; scenarioIds: string[] }[];
+  scenarioCount: number;
+  scenarios: ScenarioAnalysisResult[];
+  summary: { completedScenarioCount: number; eventCount: number; warningScenarioCount: number; warningIds: string[] };
+  notice: string;
+};
+
 export type SimulationSession = { catalog: Catalog; profile: VehicleProfile; scenarioId: string; seed: number; id: string; tick: number; events: string[]; eventTicks: Map<string, number>; priorIndicators: Map<string, boolean>; savedReport: boolean };
 
 function hashSeed(seed: number, text: string) {
@@ -85,6 +106,71 @@ export function getSimulationSnapshot(session: SimulationSession): SimulationSna
   return { id: session.id, vehicleProfileId: session.profile.id, scenarioId: session.scenarioId, seed: session.seed,
     tick: session.tick, tickDurationMs: scenario.tickDurationMs, values, events: [...session.events], indicators,
     savedReport: session.savedReport, source: "synthetic", notice: session.catalog.warningRuleNotice };
+}
+
+/** Run every catalog scenario applicable to a profile, with bounded internal batches. */
+export function runAutomaticAnalysisBatch(catalog: Catalog, vehicleProfileId: string, seed: number): AutomaticAnalysisBatch {
+  const profile = catalog.vehicles.find((vehicle) => vehicle.id === vehicleProfileId);
+  if (!profile) throw new Error("Vehicle profile not found");
+  if (!Number.isSafeInteger(seed) || seed < 0 || seed > 2147483647) throw new Error("Seed must be a nonnegative 32-bit integer");
+  const scenarios = catalog.scenarios.filter((scenario) => scenario.profiles.includes(vehicleProfileId));
+  if (scenarios.length === 0) throw new Error("No scenarios are configured for this vehicle profile");
+
+  const batchSize = 3;
+  const batches = Array.from({ length: Math.ceil(scenarios.length / batchSize) }, (_, index) => ({
+    batchNumber: index + 1,
+    scenarioIds: scenarios.slice(index * batchSize, (index + 1) * batchSize).map((scenario) => scenario.id),
+  }));
+  const scenarioResults: ScenarioAnalysisResult[] = [];
+  const warningIds = new Set<string>();
+  let eventCount = 0;
+  let warningScenarioCount = 0;
+
+  for (const scenario of scenarios) {
+    const session = createSimulationSession(catalog, vehicleProfileId, scenario.id, seed, `batch-${vehicleProfileId}-${scenario.id}-${seed}`);
+    const changedNumericSignals = scenario.actions
+      .flatMap((action) => action.type === "set_signal" || action.type === "ramp_signal" ? [action.signalId] : [])
+      .filter((signalId) => catalog.signals.find((signal) => signal.id === signalId)?.valueType === "number");
+    const trendSignalIds = changedNumericSignals.length > 0
+      ? [...new Set(changedNumericSignals)]
+      : scenario.id === "normal-idle-v1"
+        ? profile.supportedSignalIds.filter((signalId) => catalog.signals.find((signal) => signal.id === signalId)?.valueType === "number").slice(0, 1)
+        : [];
+    const points: AnalysisTracePoint[] = [];
+    const observedEvents = new Set<string>();
+    let scenarioHasWarning = false;
+    for (let tick = 0; tick <= scenario.durationTicks; tick++) {
+      const snapshot = tick === 0 ? getSimulationSnapshot(session) : advanceSimulation(session, 1);
+      const eventsAtTick = snapshot.events.filter((event) => !observedEvents.has(event));
+      eventsAtTick.forEach((event) => observedEvents.add(event));
+      eventCount += eventsAtTick.length;
+      const activeIndicatorIds = snapshot.indicators.filter((indicator) => indicator.status === "active").map((indicator) => indicator.id);
+      if (activeIndicatorIds.length > 0) scenarioHasWarning = true;
+      activeIndicatorIds.forEach((id) => warningIds.add(id));
+      points.push({ tick: snapshot.tick, values: { ...snapshot.values }, activeIndicatorIds, eventsAtTick });
+    }
+    if (scenarioHasWarning) warningScenarioCount++;
+    scenarioResults.push({ scenarioId: scenario.id, durationTicks: scenario.durationTicks, trendSignalIds, points });
+  }
+
+  return {
+    vehicleProfileId,
+    seed,
+    source: "synthetic",
+    status: "complete",
+    batchSize,
+    batchCount: batches.length,
+    batches,
+    scenarioCount: scenarios.length,
+    scenarios: scenarioResults,
+    summary: {
+      completedScenarioCount: scenarioResults.length,
+      eventCount,
+      warningScenarioCount,
+      warningIds: [...warningIds],
+    },
+    notice: "Automatic batch of fictional scenarios. Readings, scenarios, and warning rules are synthetic educational data, not a real vehicle diagnosis.",
+  };
 }
 
 /** Foundation clock retained as a small pure primitive. */

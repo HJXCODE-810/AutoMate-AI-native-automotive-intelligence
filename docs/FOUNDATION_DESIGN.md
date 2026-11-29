@@ -1,6 +1,6 @@
 # AutoMate OS foundation design
 
-**Status:** Initial design draft; manufacturer manual research gate added  
+**Status:** Original foundation design draft; the active automatic analysis flow and current implementation status are documented in [the low-level design](LOW_LEVEL_DESIGN.md) and [production readiness plan](PRODUCTION_READINESS_PLAN.md).
 **Scope:** Weekend 1 foundation  
 **Product boundary:** Synthetic educational simulation; no connection to or control of a real vehicle.
 
@@ -25,7 +25,7 @@ The system must distinguish *supported*, *unsupported*, and *unknown* signals. I
 - See `UNAVAILABLE` for signals the selected profile does not support.
 - See the simulation-only disclaimer and provenance in the UI.
 
-This is a planning target, not a claim that any of it is implemented yet.
+This was the original foundation target. The current UI selects a fictional profile and runs a Python lifecycle analysis through the Node API, comparing five fixed synthetic use patterns over the selected horizon. The API validates the worker output before returning it to the dashboard and can request an optional evidence-bounded Gemini summary. The TypeScript automatic catalog-scenario batch route remains available separately; neither path represents exhaustive real-world vehicle coverage.
 
 ## 2. System shape
 
@@ -48,16 +48,17 @@ flowchart LR
   Catalog[(Catalog storage - seed import)] --> Load
 ```
 
-The arrows show data ownership. The simulator produces structured facts; warning rules evaluate those facts; the cluster renders the resulting view model. The AI investigation layer is downstream of stored session evidence and is outside this first slice.
+This is the original foundation architecture sketch. The current lifecycle runtime and the retained short-scenario/session flow are described in [the low-level design](LOW_LEVEL_DESIGN.md). Lifecycle output is currently returned directly and is not persisted; legacy saved reports remain in the session repository.
 
 ## 3. Repository and module boundaries
 
-Use a TypeScript modular monolith. Keep domain and simulation packages independent from React, HTTP, database clients, and OpenAI SDKs.
+Use a TypeScript modular monolith for the web application, API, catalog, and short-trip simulator. Keep domain and simulation packages independent from React, HTTP, database clients, and provider SDKs. A separate pure Python lifecycle-engine prototype now exists under `apps/sim-worker`; it is not yet part of the runtime/API path.
 
 ```text
 apps/
   web/                 vehicle picker and instrument cluster
   api/                 catalog and simulation-session endpoints
+  sim-worker/          standalone Python lifecycle simulation prototype
 packages/
   domain/              IDs, value types, provenance, validation schemas
   catalog/             seed files, loader, capability resolution
@@ -234,7 +235,7 @@ One responsive cockpit page: profile selector, `SIMULATED / EDUCATIONAL / NOT A 
 | 6 | API and instrument cluster page | Selecting and replaying a scenario updates the whole dashboard |
 | 7 | Persistence adapter and session history | A session can be reopened with pinned catalog/scenario inputs |
 
-Before moving on to the AI investigator, the engine, catalog, cluster projection and persistence contracts must be stable. Before importing historical datasets, add provenance and license records.
+The optional AI investigator is downstream of the stable simulation, catalog, cluster, and persistence contracts. It analyzes saved synthetic evidence only. Before importing historical datasets, add provenance and license records.
 
 ## 11. Out of scope for this foundation
 
@@ -251,4 +252,4 @@ Use AI as an engineering assistant across a controlled delivery cycle:
 5. **Review:** inspect data provenance, capability gaps, permissions, safety wording, and replay determinism.
 6. **Record:** update the evidence log with the actual prompt/task, model/effort when available, files, commands, outcomes, and unresolved risks.
 
-AI may help draft schemas, code, documentation, and explanations. It must not fabricate vehicle specifications, telemetry, test outcomes, judge feedback, or sources. A future OpenAI investigator may explain stored synthetic evidence, but the simulator remains authoritative for generated values and event timing.
+AI may help draft schemas, code, documentation, and explanations. It must not fabricate vehicle specifications, telemetry, test outcomes, judge feedback, or sources. The optional Gemini investigator may explain stored synthetic evidence, but the simulator remains authoritative for generated values and event timing.

@@ -1,0 +1,6 @@
+[project]
+name = "automate-sim-worker"
+version = "0.1.0"
+description = "Deterministic synthetic vehicle lifecycle simulation engine"
+requires-python = ">=3.12"
+dependencies = []

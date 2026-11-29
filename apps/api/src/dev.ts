@@ -4,6 +4,8 @@ import { fileURLToPath } from "node:url";
 import { Pool } from "pg";
 import { createApi } from "./index.ts";
 import { PostgresSessionRepository, migrateDatabase } from "./postgres-session-repository.ts";
+import { GeminiDiagnosticProvider } from "./gemini-diagnostic-provider.ts";
+import { PythonLifecycleRunner } from "./python-lifecycle-runner.ts";
 
 const envPath = fileURLToPath(new URL("../../../.env", import.meta.url));
 if (existsSync(envPath)) process.loadEnvFile(envPath);
@@ -12,13 +14,22 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("PORT m
 async function start() {
   let pool: Pool | undefined;
   let handleRequest;
+  const geminiApiKey = process.env.GEMINI_API_KEY?.trim();
+  const geminiModel = process.env.GEMINI_MODEL?.trim();
+  const diagnosticProvider = geminiApiKey
+    ? new GeminiDiagnosticProvider(geminiApiKey, geminiModel ? { model: geminiModel } : {})
+    : null;
+  const lifecycleRunner = new PythonLifecycleRunner({
+    workerDirectory: fileURLToPath(new URL("../../../apps/sim-worker", import.meta.url)),
+    ...(process.env.AUTOMATE_PYTHON?.trim() ? { pythonExecutable: process.env.AUTOMATE_PYTHON.trim() } : {}),
+  });
   if (process.env.DATABASE_URL) {
     pool = new Pool({ connectionString: process.env.DATABASE_URL });
     await migrateDatabase(pool);
-    handleRequest = createApi(undefined, undefined, new PostgresSessionRepository(pool));
+    handleRequest = createApi(undefined, undefined, new PostgresSessionRepository(pool), diagnosticProvider, lifecycleRunner);
     console.log("AutoMate API: PostgreSQL persistence enabled");
   } else {
-    handleRequest = createApi();
+    handleRequest = createApi(undefined, undefined, undefined, diagnosticProvider, lifecycleRunner);
     console.log("AutoMate API: in-memory persistence (set DATABASE_URL to enable PostgreSQL)");
   }
   const server = createServer(async (incoming, outgoing) => {

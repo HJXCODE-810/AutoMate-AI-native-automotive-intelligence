@@ -23,6 +23,16 @@ describe("API: local foundation contracts", () => {
     for (const vehicle of body.vehicles) expect(vehicle.supportedCount + vehicle.unsupportedCount + vehicle.unknownCount).toBe(30);
   });
 
+  it.each(["/catalog/generations", "/api/catalog/generations"])("API serves generation reference data at %s", async (path) => {
+    const response = await request(path);
+    expect(response.status).toBe(200);
+    const body = await response.json() as { archetypes: Array<{ id: string; signals: Array<{ executable: boolean; applicability: string }> }>; sources: unknown[] };
+    expect(body.archetypes).toHaveLength(4);
+    expect(body.sources.length).toBeGreaterThan(0);
+    expect(body.archetypes.every((archetype) => archetype.signals.every((signal) => signal.executable === false))).toBe(true);
+    expect(body.archetypes.some((archetype) => archetype.signals.some((signal) => signal.applicability === "unknown"))).toBe(true);
+  });
+
   it("API-01 summary counts match capability rows for all three profiles", async () => {
     const list = vehicleListResponseSchema.parse(await (await request("/api/catalog/vehicles")).json());
     for (const vehicle of list.vehicles) {

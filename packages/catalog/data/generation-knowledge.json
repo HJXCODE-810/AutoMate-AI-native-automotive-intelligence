@@ -1,0 +1,83 @@
+{
+  "schemaVersion": "0.1.0",
+  "notice": "Contest-sized architecture reference distilled from the user's reviewed source notes. Archetypes are educational groupings, not manufacturer fitment records. The linked profiles are fictional simulation templates.",
+  "sourceRefs": [
+    {
+      "id": "user-reviewed-sensor-notes",
+      "title": "User-provided, web-researched sensor and architecture references",
+      "kind": "user_supplied_reference",
+      "validatedByUser": true
+    },
+    {
+      "id": "covesa-vss",
+      "title": "COVESA Vehicle Signal Specification",
+      "kind": "public_standard",
+      "url": "https://covesa.global/vehicle-signal-specification/",
+      "validatedByUser": false
+    }
+  ],
+  "archetypes": [
+    {
+      "id": "ice-emissions-era-v1",
+      "name": "Emissions-era ICE",
+      "architectureFamily": "distributed_ecus",
+      "powertrain": "ice",
+      "baseProfileId": "compact-petrol-v1",
+      "profileRole": "fictional_demo_template",
+      "sourceRefs": ["user-reviewed-sensor-notes", "covesa-vss"],
+      "signals": [
+        { "signalId": "engine.rpm", "category": "physical_measurement", "applicability": "unknown" },
+        { "signalId": "engine.coolant_temperature", "category": "physical_measurement", "applicability": "unknown" },
+        { "signalId": "electrical.system_voltage", "category": "physical_measurement", "applicability": "unknown" },
+        { "signalId": "engine.oil_pressure", "category": "physical_measurement", "applicability": "unknown" },
+        { "signalId": "maintenance.service_due", "category": "maintenance_estimate", "applicability": "unknown" }
+      ]
+    },
+    {
+      "id": "ev-400v-domain-v1",
+      "name": "400 V EV with domain integration",
+      "architectureFamily": "domain_controller",
+      "powertrain": "battery_electric",
+      "baseProfileId": "electric-suv-v1",
+      "profileRole": "fictional_demo_template",
+      "sourceRefs": ["user-reviewed-sensor-notes", "covesa-vss"],
+      "signals": [
+        { "signalId": "ev.battery_state_of_charge", "category": "ecu_status", "applicability": "unknown" },
+        { "signalId": "ev.pack_voltage", "category": "physical_measurement", "applicability": "unknown" },
+        { "signalId": "ev.pack_current", "category": "physical_measurement", "applicability": "unknown" },
+        { "signalId": "ev.pack_temperature", "category": "physical_measurement", "applicability": "unknown" },
+        { "signalId": "electrical.module_communication_status", "category": "ecu_status", "applicability": "unknown" }
+      ]
+    },
+    {
+      "id": "ev-zonal-compute-v1",
+      "name": "Newer EV with zonal compute",
+      "architectureFamily": "zonal_compute",
+      "powertrain": "battery_electric",
+      "baseProfileId": "electric-suv-v1",
+      "profileRole": "fictional_demo_template",
+      "sourceRefs": ["user-reviewed-sensor-notes", "covesa-vss"],
+      "signals": [
+        { "signalId": "ev.battery_state_of_charge", "category": "ecu_status", "applicability": "unknown" },
+        { "signalId": "ev.motor_temperature", "category": "physical_measurement", "applicability": "unknown" },
+        { "signalId": "adas.blind_spot_status", "category": "ecu_status", "applicability": "optional" },
+        { "signalId": "electrical.module_communication_status", "category": "ecu_status", "applicability": "unknown" }
+      ]
+    },
+    {
+      "id": "premium-mixed-network-v1",
+      "name": "Premium multi-network vehicle",
+      "architectureFamily": "distributed_and_domain_ecus",
+      "powertrain": "mixed",
+      "baseProfileId": "luxury-diesel-v1",
+      "profileRole": "fictional_demo_template",
+      "sourceRefs": ["user-reviewed-sensor-notes", "covesa-vss"],
+      "signals": [
+        { "signalId": "electrical.module_communication_status", "category": "ecu_status", "applicability": "unknown" },
+        { "signalId": "adas.blind_spot_status", "category": "ecu_status", "applicability": "optional" },
+        { "signalId": "suspension.ride_height_status", "category": "ecu_status", "applicability": "optional" },
+        { "signalId": "maintenance.service_due", "category": "maintenance_estimate", "applicability": "unknown" }
+      ]
+    }
+  ]
+}
